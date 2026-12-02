@@ -93,7 +93,7 @@ def save_evaluation(name, model, loader, records, data_root, class_names, device
         return mean
     prediction_dir = result_dir / "nii" / name if save_result else None
     mean, cases, summary = evaluate(model, loader, records, data_root, class_names, device,
-                                    with_assd=True, prediction_dir=prediction_dir, **kwargs)
+                                    with_assd=False, prediction_dir=prediction_dir, **kwargs) # with_assd: 是否计算ASSD距离，运行很慢
     csv_dir.mkdir(parents=True, exist_ok=True)
     cases.to_csv(csv_dir / f"{name}_cases.csv", index=False)
     summary.to_csv(csv_dir / f"{name}_summary.csv", index=False)

@@ -1,7 +1,11 @@
-"""统一管理验证集规则和各数据集的固定后处理。"""
+"""统一管理验证集规则和各数据集的固定后处理。
+新增：肾脏最大连通域 + Z方向短断裂填补。
+"""
 
 import numpy as np
 from scipy import ndimage
+
+BTCV_SOLITARY = [2, 3, 4, 5, 7, 8, 9, 11, 12, 13]  # 右肾、左肾、胆囊、食管、胃、主动脉、下腔静脉、胰腺、左右肾上腺
 
 
 def apply_postprocessing(prediction, rules, kidney_labels=None, direction=None):
@@ -35,14 +39,88 @@ def apply_postprocessing(prediction, rules, kidney_labels=None, direction=None):
     return result
 
 
+def components(prediction, classes, connectivity, min_fraction=None):
+    """保留指定类别的最大连通域（或占比≥min_fraction的连通域）。
+
+    Args:
+        prediction: 分割结果
+        classes: 要处理的标签列表
+        connectivity: 邻域连接数（1=6邻域，3=26邻域）
+        min_fraction: 若为None则只保留最大块；否则保留体素数≥max*min_fraction的块
+    """
+    result = prediction.copy()
+    structure = ndimage.generate_binary_structure(3, connectivity)
+    for label in classes:
+        mask = result == label
+        component_map, count = ndimage.label(mask, structure=structure)
+        if count < 2:
+            continue
+        sizes = np.bincount(component_map.ravel())
+        sizes[0] = 0
+        if min_fraction is None:
+            keep = np.zeros(len(sizes), dtype=bool)
+            keep[sizes.argmax()] = True
+        else:
+            keep = sizes >= max(2, sizes.max() * min_fraction)
+            keep[0] = False
+        result[mask & ~keep[component_map]] = 0
+    return result
+
+
+def morphology_into_background(prediction, classes, structure=None):
+    """用闭运算或填孔向背景填补，不覆盖其他器官。
+
+    Args:
+        prediction: 分割结果
+        classes: 要处理的标签列表，优先级从前到后
+        structure: 形态学结构元素。若为None则用fill_holes（3D球形）；
+                  否则用binary_closing（例如(3,1,1)用于Z方向填补）
+    """
+    additions = np.zeros(prediction.shape, dtype=np.uint8)
+    for label in classes:
+        mask = prediction == label
+        bounds = ndimage.find_objects(mask.astype(np.uint8), max_label=1)[0]
+        if bounds is None:
+            continue
+        pad = (1, 1, 1) if structure is None else tuple(size // 2 for size in structure.shape)
+        region = tuple(
+            slice(max(0, bound.start - margin), min(length, bound.stop + margin))
+            for bound, margin, length in zip(bounds, pad, prediction.shape)
+        )
+        local_mask = mask[region]
+        changed = ndimage.binary_fill_holes(local_mask) if structure is None else ndimage.binary_closing(local_mask, structure=structure) | local_mask
+        local_additions = additions[region]
+        add = changed & (prediction[region] == 0) & (local_additions == 0)
+        local_additions[add] = label
+    result = prediction.copy()
+    result[additions > 0] = additions[additions > 0]
+    return result
+
+
 def btcv_postprocessing(prediction, direction=None):
     """BTCV和BTCV8：纠正左右肾，再过滤脾、肝的最大三维连通域。"""
     return apply_postprocessing(prediction, [[1], [6]], [2, 3], direction)
 
 
+def btcv_postprocessing_enhanced(prediction, direction=None):
+    """BTCV和BTCV8增强版：原有处理 + 肾脏最大连通域 + Z方向短断裂填补。
+
+    处理顺序：
+    1. 纠正左右肾标签，脾肝最大连通域过滤（原有）
+    2. 左右肾各保留最大三维连通域（6邻域）
+    3. 指定器官做Z方向3×1×1闭运算填补短断裂
+    """
+    prediction = btcv_postprocessing(prediction, direction)
+    prediction = components(prediction, [2, 3], connectivity=1)
+    prediction = morphology_into_background(
+        prediction, BTCV_SOLITARY, np.ones((3, 1, 1), dtype=bool)
+    )
+    return prediction
+
+
 def get_fixed_postprocessing(dataset):
     if dataset in ("BTCV", "BTCV8"):
-        return btcv_postprocessing
+        return btcv_postprocessing_enhanced
     return None
 
 

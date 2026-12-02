@@ -96,49 +96,46 @@ class niiDataset(Dataset):
 
 
 class Pretrain_Datasets(Dataset):
-    def __init__(
-            self,
-            base_dir=None,
-            datasets=None,
-            transform=None
-    ):
-        self._base_dir = base_dir
-        self.sample_list = []
-        self.transform = transform
-        self.datasets = datasets
+    """按聚类文件中的切片名单读取v3数据，并将原区域ID映射为共享类别。"""
 
-        for dataset in self.datasets:
-            with open(self._base_dir + '/' + dataset + "/train_slices.list", "r") as f1:
-                dataset_sample_list = f1.readlines()
-            dataset_sample_list = [dataset + '/data/' + item.replace("\n", "") for item in dataset_sample_list]
-            self.sample_list.extend(dataset_sample_list)
-        print("total {} samples from {}".format(len(self.sample_list), self.datasets))
+    def __init__(self, data_dir, cluster_path, transform=None):
+        self.data_dir = data_dir
+        self.transform = transform
+        with h5py.File(cluster_path, 'r') as file:
+            names = file['slice_names'].asstr()[:]
+            old_ids = file['region_ids'][:]
+            new_ids = file['region_ids_new'][:]
+            self.num_classes = int(file.attrs['num_clusters'])
+        self.sample_list, slice_index = np.unique(names, return_inverse=True)
+        self.label_map = np.full((len(self.sample_list), int(old_ids.max()) + 1),
+                                 -1, dtype=np.int32)
+        self.label_map[slice_index, old_ids] = new_ids
+        print(f'total {len(self.sample_list)} slices, {self.num_classes} shared classes')
 
     def __len__(self):
         return len(self.sample_list)
 
     def __getitem__(self, idx):
         case = self.sample_list[idx]
-        if not case.endswith('.h5'):
-            case = case + '.h5'
-        h5f = h5py.File(self._base_dir + '/' + "{}".format(case), "r")
+        with h5py.File(os.path.join(self.data_dir, case), 'r') as file:
+            image = file['image'][:]
+            mask = file['masks'][:]
+        # 先排除-1，再查表，避免把身体外误映射为最后一个区域。
+        valid = mask >= 0
+        mask_gt = np.full(mask.shape, -1, dtype=np.int64)
+        mask_gt[valid] = self.label_map[idx, mask[valid]]
         case_name = os.path.splitext(os.path.basename(case))[0]
-        image = h5f["image"][:]
-        mask = h5f["masks"][:]
         if len(image.shape) != 3:
             image = np.expand_dims(image, axis=0)
-        if self.transform == None:
-            image = torch.from_numpy(image.astype(np.float32))
-            mask_gt = torch.from_numpy(mask.astype(np.float32))
-            sample = {"image": image, "mask_gt": mask_gt, "name": case_name}
-        else:
-            image = torch.from_numpy(image.astype(np.float32))
-            mask_gt = torch.from_numpy(mask.astype(np.float32))
-            sample = {"image": image, "mask_gt": mask_gt, "name": case_name}
+        sample = {
+            'image': torch.from_numpy(image.astype(np.float32)),
+            'mask_gt': torch.from_numpy(mask_gt),
+            'name': case_name,
+            'case_id': case_name.rsplit('_slice', 1)[0],
+            'idx': idx,
+        }
+        if self.transform is not None:
             sample = self.transform(sample)
-
-        sample["idx"] = idx
-
         return sample
 
 

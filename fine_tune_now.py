@@ -18,14 +18,14 @@ from utils.finetuning.postprocessing import get_fixed_postprocessing, select_pos
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Fine-tune FDAS 2D UNet")
-    parser.add_argument("--dataset", type=str.upper, default="BTCV8",
+    parser.add_argument("--dataset", type=str.upper, default="BTCV",
                         choices=["BTCV", "BTCV8", "CHAOS", "CHAOS_MRI", "WORD", "AMOS"])
     parser.add_argument("--config", default="./config/config.cfg")
     parser.add_argument("--seed", type=int, default=1337)
     for name, default in [("prepare_only", False), ("save_result", True),
                           ("train", True), ("test", True), ("pre_weights", True)]:
         parser.add_argument(f"--{name}", type=parse_bool, nargs="?", const=True, default=default)
-    parser.add_argument("--checkpoint", default="./results/BTCV8/2026-11-03_22-00-40/model/model-final.pth")
+    parser.add_argument("--checkpoint", default="./")
     return parser.parse_args()
 
 
@@ -83,7 +83,7 @@ def train(config, model, train_loader, valid_loader, split_info,
         model.update_lr()
         logging.info("Epoch %d/%d - loss: %.4f - lr: %.8f - decoder_lr: %.8f - head_lr: %.8f",
                      epoch + 1, num_epochs, total_loss / sample_count, used_lr, decoder_lr, head_lr)
-        if epoch + 1 >= 400 and (epoch + 1) % 10 == 0: # 每隔10个epoch保存一次权重
+        if epoch + 1 > num_epochs - 10: # 最后10个epoch逐轮保存权重
             torch.save(model.state_dict(), model_dir / f"model-epoch-{epoch + 1}.pth")
         torch.save(model.state_dict(), model_dir / "model-latest.pth")
         

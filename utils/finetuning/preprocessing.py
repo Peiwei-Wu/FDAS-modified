@@ -13,15 +13,15 @@ from tqdm import tqdm
 def normalize_image(image, settings):
     image = image.astype(np.float32)
     if settings["normalization"] == "CT":
-        # 方案1: 参考nnU-net建议配置标准化
-        # image = (np.clip(image, *settings["clip"]) - settings["mean"]) / settings["std"]
+        # 方案1: 标准化-参考nnU-net建议配置
+        image = (np.clip(image, *settings["clip"]) - settings["mean"]) / settings["std"]
         
-        # 方案2: 更符合上游预训练逐切片归一化到[-1,1]
-        image = np.clip(image, -125, 225) # 博客推荐截断
+        # 方案2: 归一化到[-1,1]-更符合上游预训练逐切片
+        # image = np.clip(image, -125, 225) # 博客推荐截断
         # image = np.clip(image, *settings["clip"]) # nnU-net推荐截断（无论选哪个反正都要截断，不然BTCV的图片值太大）
-        vmin = image.min(axis=(1, 2), keepdims=True)
-        vmax = image.max(axis=(1, 2), keepdims=True) 
-        image = 2 * (image - vmin) / np.maximum(vmax - vmin, 1e-8) - 1
+        # vmin = image.min(axis=(1, 2), keepdims=True)
+        # vmax = image.max(axis=(1, 2), keepdims=True)
+        # image = 2 * (image - vmin) / np.maximum(vmax - vmin, 1e-8) - 1
         return image
 
     if settings["normalization"] == "zscore":
